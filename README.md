@@ -1,121 +1,237 @@
 # SplitShare
 
-A Splitwise-style expense splitter: groups, multi-currency expenses with live FX
-conversion, recurring bills, and simplified debt settle-up. Backend is
-Node/Express + MongoDB; frontend is Next.js.
+A collaborative, Splitwise-style expense-sharing app for groups of friends, trips, households, and shared activities. SplitShare helps members record shared expenses, track who owes whom, settle balances, and stay up to date with changes made by the rest of the group.
 
-## Structure
+The application supports multi-currency spending, recurring expenses, configurable debt simplification, UPI-based settlement confirmation, and browser push notifications.
 
-```
+## Features
+
+### Groups and membership
+- Create groups with a name, base currency, and spending currency.
+- Join an existing group using its group code or a shareable invitation link.
+- Invitation links use tokens and support expiration and revocation.
+- Existing members are recognized when they open an invitation link.
+- View all groups and each group's current balance from the groups dashboard.
+
+### Expense management
+- Add, edit, and remove group expenses.
+- Choose who paid and how the expense is split among group members.
+- Record an expense date independently of when it was created.
+- Categorize expenses with context-aware icons.
+- Set expenses to recur weekly or monthly; recurring entries are generated when the group is loaded.
+- Keep historical expenses in the Activity feed after a fully settled cycle, while the active Expenses view focuses on expenses after the settlement cutoff.
+- Protect older expenses associated with settlement activity from edits while balances remain outstanding; newer expenses remain editable.
+
+### Multi-currency support
+- Configure a group's **base currency** (used for balances and settlement calculations) and **spending currency** (the default currency for new expenses).
+- Record expenses in a supported currency and convert them to the group's base currency.
+- Persist the applied exchange-rate snapshot and converted amount with each expense so historical balances do not change when market rates move.
+- Use live exchange rates from [open.er-api.com](https://open.er-api.com), cached by the backend.
+- Cash expenses support a manually adjustable exchange rate. The last saved cash rate is remembered for each currency pair.
+- Digital Payment expenses use the current exchange rate at the time they are recorded.
+- Currency-aware expense summaries and member spending breakdowns are available in the group view.
+
+Supported currencies currently include: **USD, EUR, GBP, INR, THB, JPY, AUD, CAD, SGD, AED**.
+
+### Balances and debt simplification
+- Calculate net balances for every group member from expenses and confirmed settlements.
+- Optionally simplify debts to reduce the number of payments needed to settle a group.
+- Each member can control their own debt-simplification preference.
+- Perform monetary calculations in integer minor units (for example, paise) and use deterministic largest-remainder allocation when distributing converted totals. This keeps member shares, expense breakdowns, and group totals reconciled without floating-point rounding drift.
+
+### Settlements and UPI payment confirmation
+- Record a settlement between the member who pays and the member who receives.
+- Members can optionally save a UPI ID to their profile.
+- For INR settlements, open a UPI payment app through a payment deep link when the recipient has configured a UPI ID; a manual payment option is also available.
+- A payer can mark a payment as paid and request confirmation from the recipient.
+- A payment remains **pending confirmation** until the recipient confirms it; returning from a payment app is not treated as proof of payment.
+- The recipient can confirm the payment or report a problem with it.
+- Only confirmed settlements affect group balances. Pending and reported payments appear in the dashboard's **Needs attention** area and in group settlement history.
+- Existing legacy settlement records continue to be treated as settled.
+
+### Activity, live updates, and notifications
+- The Activity feed combines expense and settlement events and orders them by the time the event was created or updated, rather than by the expense's editable date.
+- Expense lists show the newest-added expenses first.
+- Group data (expenses, settlements, balances, and group details) refreshes automatically while the group page is visible. Polling pauses when the page is hidden and refreshes when the user returns.
+- The dashboard refreshes pending settlement tasks periodically and when the page regains focus.
+- Browser push notifications can alert opted-in members about relevant expense additions, edits, and removals, recurring expenses, and UPI payment updates.
+- Selecting a notification opens the relevant group.
+- Toast messages, loading states, skeleton screens, and responsive layouts provide feedback during common actions.
+
+### Sign-in
+- Sign in with Google through NextAuth.
+- The authenticated Google account is synchronized with the app's user record in MongoDB.
+- The backend auth-sync endpoint is protected by a shared server-side secret.
+
+## Tech stack
+
+| Area | Technology |
+| --- | --- |
+| Frontend | Next.js 14, React 18, JavaScript (Pages Router) |
+| Authentication | NextAuth.js 4, Google OAuth |
+| Backend | Node.js, Express |
+| Database | MongoDB, Mongoose |
+| Exchange rates | Open Exchange Rates API (open.er-api.com) |
+| Browser notifications | Web Push API, VAPID, service worker |
+| Testing | Node.js built-in test runner |
+| Deployment | Vercel (frontend), Render or Railway (backend), MongoDB Atlas |
+
+## Repository structure
+
+```text
 splitshare/
-  backend/     Express API + MongoDB (Mongoose)
-  frontend/    Next.js app (pages router)
+├── backend/
+│   ├── server.js          # Express API and application routes
+│   ├── models.js          # Mongoose schemas
+│   ├── calculations.js    # Balance, split, rounding, and debt calculations
+│   ├── fx.js              # Exchange-rate fetching, caching, and conversion
+│   ├── webPush.js         # Web Push / VAPID support
+│   └── scripts/           # Utility scripts, including VAPID key generation
+└── frontend/
+    ├── pages/             # Next.js pages and API routes
+    ├── components/        # Reusable UI components
+    ├── lib/               # API client and shared utilities
+    └── styles/            # Global styles
 ```
 
-## 1. Set up MongoDB Atlas (free tier works fine)
+## Getting started
 
-1. Create a free cluster at https://www.mongodb.com/cloud/atlas
-2. Create a database user (username + password)
-3. Under Network Access, allow access from anywhere (0.0.0.0/0) — or your
-   deployment platform's IPs if you want to lock it down later
-4. Copy the connection string, e.g.
-   `mongodb+srv://<user>:<password>@cluster0.xxxxx.mongodb.net/splitshare`
+### Prerequisites
+- Node.js and npm
+- A MongoDB database (MongoDB Atlas free tier is sufficient)
+- A Google OAuth 2.0 Client ID and Client Secret
 
-## 2. Run locally
+### 1. Configure MongoDB
 
-**Backend**
+1. Create a cluster in [MongoDB Atlas](https://www.mongodb.com/cloud/atlas).
+2. Create a database user.
+3. Configure Network Access for your development environment or deployment platform.
+4. Copy the MongoDB connection string. The database name can be `splitshare`.
+
+### 2. Configure and run the backend
+
 ```bash
 cd backend
 cp .env.example .env
-# Set MONGODB_URI and INTERNAL_API_SECRET in backend/.env.
-# Use the same random INTERNAL_API_SECRET in frontend/.env.local.
-# Generate a shared secret with: openssl rand -hex 32
 npm install
 npm start
-# API running on http://localhost:4000
 ```
 
-**Frontend**
+Set the following values in `backend/.env`:
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `MONGODB_URI` | Yes | MongoDB connection string |
+| `PORT` | No | API port; defaults to 4000 |
+| `INTERNAL_API_SECRET` | Yes | Shared secret used by the frontend server and backend |
+
+Generate a strong shared secret, for example:
+
+```bash
+openssl rand -hex 32
+```
+
+The backend starts at [http://localhost:4000](http://localhost:4000).
+
+### 3. Configure and run the frontend
+
+In a second terminal:
+
 ```bash
 cd frontend
 cp .env.example .env.local
-# NEXT_PUBLIC_API_URL=http://localhost:4000 (default is already correct locally)
-# Configure NEXTAUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET,
-# NEXTAUTH_URL, and the same INTERNAL_API_SECRET used in backend/.env
 npm install
 npm run dev
-# App running on http://localhost:3000
 ```
 
-Open http://localhost:3000, log in with a name + PIN, and try it out.
+Set the following values in `frontend/.env.local`:
 
-## 3. Deploy
+| Variable | Required | Description |
+| --- | --- | --- |
+| `NEXT_PUBLIC_API_URL` | Yes | Backend URL; use `http://localhost:4000` locally |
+| `NEXTAUTH_SECRET` | Yes | Random secret used by NextAuth |
+| `NEXTAUTH_URL` | Yes | Frontend origin; use `http://localhost:3000` locally |
+| `GOOGLE_CLIENT_ID` | Yes | Google OAuth client ID |
+| `GOOGLE_CLIENT_SECRET` | Yes | Google OAuth client secret |
+| `INTERNAL_API_SECRET` | Yes | Must exactly match the backend value |
 
-**Backend (Express API) → Render or Railway**
-- Render: New → Web Service → connect this repo, root directory `backend`,
-  build command `npm install`, start command `npm start`
-- Railway: New Project → Deploy from repo → set root directory to `backend`
-- Add `MONGODB_URI` with your Atlas connection string and `INTERNAL_API_SECRET`
-  (use the same value in the frontend deployment).
-- Note the deployed URL, e.g. `https://splitshare-api.onrender.com`
+Register the Google OAuth redirect URI:
 
-**Frontend (Next.js) → Vercel**
-- Import this repo into Vercel, set root directory to `frontend`
-- Add `NEXT_PUBLIC_API_URL` = your deployed backend URL, `INTERNAL_API_SECRET`
-  (matching the backend), and the existing NextAuth/Google OAuth variables.
-- Add `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` to the backend
-  environment to activate Web Push; see the Web push notifications section below.
-- Deploy — Vercel gives you a stable `https://your-app.vercel.app` link
+```text
+http://localhost:3000/api/auth/callback/google
+```
 
-Once both are deployed, share the Vercel link with your friends. Everyone who
-logs in (name + PIN) and joins the same group (via the group code from the
-Invite button) sees the same live, shared data — stored centrally in MongoDB,
-not on anyone's device.
+The frontend is available at [http://localhost:3000](http://localhost:3000). Open it and sign in with Google.
 
+> Keep `INTERNAL_API_SECRET`, `NEXTAUTH_SECRET`, and OAuth client secrets server-side. Do not expose them through `NEXT_PUBLIC_*` variables or commit environment files.
 
-## Web push notifications
+## Web push notification setup
 
-SplitShare can send browser push notifications for new or updated expenses
-that involve a member, removed expenses, and UPI payment confirmation updates.
-Members opt in from the **Your groups** dashboard. Notifications require a
-browser that supports Push API and Notification API, user permission, and HTTPS
-for deployed sites (localhost is allowed for local development).
+Push notifications are optional. They require a supported browser, notification permission, and HTTPS in deployed environments (localhost is suitable for local development).
 
 1. Generate a VAPID key pair:
+
    ```bash
    cd backend
    node scripts/generate-vapid-keys.js
    ```
-2. Configure these variables in the backend environment (for example, Render):
-   - `VAPID_PUBLIC_KEY`
-   - `VAPID_PRIVATE_KEY`
-   - `VAPID_SUBJECT` (a contact URI such as `mailto:you@example.com`)
-3. Redeploy/restart the backend, then open SplitShare and select
-   **Enable push notifications**. Allow the browser prompt.
-4. Test by adding an expense that includes another opted-in group member, then
-   test marking a UPI payment as paid and confirming or reporting it.
 
-The public VAPID key is delivered through an authenticated Next.js API route.
-Push subscriptions are saved against the signed-in app user and expired browser
-subscriptions are cleaned up when the push service returns 404 or 410. The
-service worker is at `/sw.js`; clicking a notification opens the relevant group.
+2. Configure these variables in the backend environment:
 
-For local development, visit the frontend at `http://localhost:3000`. For a
-deployed app, the frontend must use HTTPS. The private VAPID key must remain
-server-side and must never be added to a `NEXT_PUBLIC_*` variable.
+   | Variable | Description |
+   | --- | --- |
+   | `VAPID_PUBLIC_KEY` | Public VAPID key |
+   | `VAPID_PRIVATE_KEY` | Private VAPID key; keep this secret |
+   | `VAPID_SUBJECT` | Contact URI, for example `mailto:you@example.com` |
 
-## Notes on the login model
+3. Restart or redeploy the backend.
+4. Open the app and choose **Enable push notifications** from the groups dashboard. Allow the browser permission prompt.
 
-This app uses a lightweight name + PIN identity system rather than full
-email/password authentication with hashed credentials, sessions, and email
-verification. It's enough for a trusted friend group, but isn't meant to
-protect sensitive financial data at scale. If you want proper accounts later
-(email verification, password reset, OAuth), that's a solid next step.
+The service worker is served from `/sw.js`. Push subscriptions are stored per app user, and expired subscriptions are cleaned up when the push service reports that they are no longer valid. The VAPID private key must never be exposed to the browser.
 
-## Live FX conversion
+## Deployment
 
-Expense amounts are converted to the group's base currency at the time
-they're added, using https://open.er-api.com (free, no API key, refreshed
-roughly every 24h, cached server-side for 1 hour). Supported currencies
-include USD, EUR, GBP, INR, THB, JPY, AUD, CAD, SGD, and AED — add more in
-`backend/server.js` (`CURRENCIES`) and `frontend/lib/api.js` (`CURRENCIES`).
+### Backend — Render or Railway
+- Create a web service from this repository and set the root directory to `backend`.
+- Use `npm install` as the build command and `npm start` as the start command.
+- Configure `MONGODB_URI` and `INTERNAL_API_SECRET`.
+- Configure the three VAPID variables if push notifications are required.
+- The API exposes `/health` for health checks.
+
+### Frontend — Vercel
+- Import the repository and set the root directory to `frontend`.
+- Configure `NEXT_PUBLIC_API_URL` with the deployed backend URL.
+- Configure `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and the matching `INTERNAL_API_SECRET`.
+- Register the deployed NextAuth callback URL with Google OAuth:
+
+  ```text
+  https://<your-frontend-domain>/api/auth/callback/google
+  ```
+
+- Deploy the frontend over HTTPS.
+
+Once deployed, group data is stored centrally in MongoDB and shared with members who sign in and join the same group.
+
+## Running tests
+
+Backend tests use Node.js' built-in test runner:
+
+```bash
+cd backend
+npm test
+```
+
+The frontend production build can be checked with:
+
+```bash
+cd frontend
+npm run build
+```
+
+## Current platform note
+
+SplitShare is intended to be used directly in the browser. PWA installation metadata is currently disabled; the service worker remains in place for browser push notifications.
+
+## Security and scope
+
+SplitShare is designed for sharing everyday group expenses among trusted people. It is not a banking, payment-processing, or accounting platform. UPI handoff opens a payment app, but payment completion is confirmed by the recipient inside SplitShare rather than verified automatically against a bank or UPI provider.
